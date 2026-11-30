@@ -284,6 +284,20 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise Problem(400, "请求格式不正确。")
+            if self.path == "/api/launch-reviewer":
+                import socket
+                import subprocess
+                import sys
+                try:
+                    with socket.create_connection(("127.0.0.1", 8776), timeout=0.5):
+                        return self.reply(200, {"url": "http://127.0.0.1:8776/"})
+                except OSError:
+                    script = ROOT.parent / "review-reply" / "server.py"
+                    if not script.is_file():
+                        raise Problem(404, "本机未找到 Dear Reviewer，请访问在线版或 GitHub 项目。")
+                    subprocess.Popen([sys.executable, str(script)], cwd=script.parent,
+                                     creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0)
+                    return self.reply(200, {"started": True})
             mutating = self.path in ("/api/save", "/api/register", "/api/login", "/api/logout", "/api/delete", "/api/desktop-widget")
             with self.server.tabs.writing() if mutating else nullcontext():
                 response, cookie = self.action(body)

@@ -9,6 +9,13 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 let lang='zh';try{lang=localStorage.getItem(LANG_KEY)||'zh'}catch{}
+const linkedWorkspaceURL=new URL(location.href);
+const linkedLocale=linkedWorkspaceURL.searchParams.get('lang');
+if(UI_LOCALES.some(([id])=>id===linkedLocale)){
+ lang=linkedLocale;try{localStorage.setItem(LANG_KEY,lang)}catch{}
+ linkedWorkspaceURL.searchParams.delete('lang');
+ history.replaceState(null,'',linkedWorkspaceURL);
+}
 if(!UI_LOCALES.some(([id])=>id===lang))lang='zh';
 const T=(zh,en,ja)=>uiText(lang,zh,en,ja);
 const brand=()=>T('投个好稿','Dear Editor','まだ査読中');
@@ -1757,4 +1764,50 @@ const releaseShell = renderShell;
 renderShell = function(){ releaseShell(); const footer=document.querySelector('.aside-bottom');if(footer)footer.innerHTML=footer.innerHTML.replace(/LOCAL EDITION [\d.]+/g,'VERSION 1.0'); };
 newDialog('citationReview');
 const citationProfileView=renderProfile;renderProfile=function(){citationProfileView();citationProfilePanel()};
+
+function dearReviewerLink(className){
+ const url=new URL('https://huaisong-yang.github.io/dear-reviewer/');
+ url.searchParams.set('lang',lang);
+ const link=document.createElement('a');link.className=className;link.href=url.href;
+ link.target='_blank';link.rel='noopener noreferrer';
+ link.textContent=T('✎　改个好稿 ↗','✎　Dear Reviewer ↗','✎　査読にこたえて ↗');
+ link.addEventListener('click',event=>{
+  event.preventDefault();
+  const panel=document.querySelector('.auth-panel');if(panel&&!panel.querySelector('.reviewer-support'))panel.append(reviewerSupportPanel());
+ });
+ return link;
+}
+const companionLogin=showLogin;showLogin=function(...args){
+ companionLogin(...args);
+ document.querySelector('.auth-art')?.append(dearReviewerLink('companion-reviewer-login'));
+};
+function reviewerSupportPanel(){
+ const panel=document.createElement('section');panel.className='panel reviewer-support';
+ const heading=document.createElement('h3');heading.textContent=T('改个好稿 · Dear Reviewer','Dear Reviewer','査読にこたえて · Dear Reviewer');panel.append(heading);
+ const note=document.createElement('p');note.className='note';note.textContent=T('整理审稿意见、生成回复信，并复核稿件行号。可启动本地版或访问在线版。','Organize comments, generate responses and verify manuscript line references. Open locally or online.','査読コメントの整理、回答書作成、原稿の行番号照合。ローカル版またはオンライン版を利用できます。');panel.append(note);
+ const actions=document.createElement('div');actions.className='actions';panel.append(actions);
+ for(const [name,url] of [[T('在线版','Online edition','オンライン版'),'https://huaisong-yang.github.io/dear-reviewer/'],['GitHub','https://github.com/Huaisong-Yang/dear-reviewer']]){
+  const a=document.createElement('a');a.className='btn';a.textContent=name+' ↗';a.href=url;a.target='_blank';a.rel='noopener noreferrer';actions.append(a);
+ }
+ if(['localhost','127.0.0.1'].includes(location.hostname)){
+  const button=document.createElement('button');button.className='btn';button.textContent=T('启动本地版','Launch local edition','ローカル版を起動');
+  const status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
+  button.onclick=async()=>{
+   const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;
+   status.replaceChildren();
+   try{
+    const response=await fetch('/api/launch-reviewer',{method:'POST',headers:{'Content-Type':'application/json','X-Dear-Editor-Local':'1'},body:'{}'});
+    const info=await response.json();if(!response.ok)throw Error(info.error||'Local launcher unavailable');
+    if(info.url){
+     const url=new URL(info.url);url.searchParams.set('lang',lang);
+     if(tab&&!tab.closed)tab.location.replace(url.href);
+     else{const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=T('在新窗口打开本地版','Open the local edition in a new window','新しいウィンドウでローカル版を開く');status.append(link)}
+    }else{tab?.close();status.textContent=T('已启动，请查看新打开的窗口。','Started. Check the newly opened window.','起動しました。新しいウィンドウをご確認ください。')}
+   }catch{tab?.close();status.textContent=T('未能启动本地版，请使用在线版或从 GitHub 下载。','Could not launch locally. Use the website or download from GitHub.','ローカル版を起動できません。オンライン版または GitHub をご利用ください。')}
+  };
+  actions.append(button);
+ }
+ return panel;
+}
+const reviewerFeedback=renderFeedback;renderFeedback=function(){reviewerFeedback();$('content').append(reviewerSupportPanel())};
 render();if(!loadError&&rememberedAccount())enterWorkspace();else showLogin();

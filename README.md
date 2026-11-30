@@ -12,6 +12,7 @@
 
 ## 功能
 
+- 「改个好稿 · Dear Reviewer · 査読にこたえて」入口：在「反馈与建议」页面或登录页进入工具访问面板，可启动本机已安装的 Dear Reviewer，或访问 [GitHub Pages 在线版](https://huaisong-yang.github.io/dear-reviewer/)及 GitHub 项目。不交换稿件数据。本地端口为 `127.0.0.1:8776`。
 - 投稿流程、审稿轮次、返修和录用记录。
 - 作者库、期刊库、机构地址与复制导出。
 - 引用统计、个人学术主页。

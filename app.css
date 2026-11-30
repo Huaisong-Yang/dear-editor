@@ -193,3 +193,5 @@ html[data-theme=dark] .self-profile-badge{background:#315747;color:#c5f2db}
 .badge.complete{background:#edf0f3;color:#536573}
 html[data-theme=dark] .badge.complete{background:#334253;color:#e1e9f2}
 .credential-settings{margin-top:22px}.credential-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px;margin-top:20px}.credential-grid form{min-width:0}.credential-grid h3{margin-bottom:18px}.credential-grid .field{margin-bottom:15px}.credential-grid form>.btn{margin-top:10px}.credential-grid form+form{border-left:1px solid #dce4f0;padding-left:26px}html[data-theme=dark] .credential-grid form+form{border-color:#42546e}@media(max-width:700px){.credential-grid{grid-template-columns:1fr}.credential-grid form+form{border-left:0;border-top:1px solid #dce4f0;padding:22px 0 0}}
+.reviewer-support{margin-top:18px}.reviewer-support .actions{margin-top:12px}
+.companion-reviewer-login{display:inline-block;margin-top:10px;color:inherit;text-underline-offset:4px;font-size:13px}
