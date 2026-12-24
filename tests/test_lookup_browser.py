@@ -240,7 +240,89 @@ def browser_fixture(app, request):
           return contact.textContent.includes(published.phone)&&contact.textContent.includes(published.wechat)&&
             images.length===2&&images.every(image=>image.naturalWidth>0)&&!settings.feedback.phone;
         })()""")
-        print("Edge: both previews returned to the original tab; no extra tab opened.")
+
+        def elsevier_case(index, html, expect_button=True):
+            launch_url = original.js(f"""(()=>{{
+              document.title='Original fixture tab';
+              const payload=progressQueryUrl(records[{index}],{{manuscriptNumber:records[{index}].number,firstName:'Test',lastName:'Author',lang:'en'}});
+              return payload;
+            }})()""")
+            ev = connect(request("/json/new?about:blank", "PUT"))
+            ev.fixture_page(launch_url, '<!doctype html><link rel="icon" href="data:,">' + html)
+            if expect_button:
+                eventually(lambda: ev.js("!!document.querySelector('#acceptme-notice button')"))
+                ev.js("document.querySelector('#acceptme-notice button').click()")
+                eventually(lambda: original.js("$('progress').open") and original_active())
+            else:
+                eventually(lambda: ev.js("!!document.querySelector('#acceptme-notice')"))
+            return ev
+
+        # Case 1: UR (4/3/1) -> RRC with split sibling "1" "→ 2"
+        original.js("""(()=>{
+          const r=records[1], q={...r.rounds.at(-1),invited:4,agreed:3,completed:1};
+          writeAll([records[0],{...r,status:'ur',rounds:[q]}]);
+          page='overview';render();
+        })()""")
+        elsevier_case(1, """<main>
+          <div>稿件编号：TST-D-26-00001</div>
+          <div>当前进度：同行评审中 → 所需评审已完成</div>
+          <div>发出评审邀请：4</div>
+          <div>接受评审邀请：3</div>
+          <div><span>评审完成：1</span><span>→ 2</span></div>
+        </main>""")
+        case1 = original.js("""({
+          status:$('progressStatus').value,
+          completed:$('progress-completed').value,
+          invited:$('progress-invited').value,
+          agreed:$('progress-agreed').value
+        })""")
+        assert case1 == {"status": "rrc", "completed": "2", "invited": "4", "agreed": "3"}, case1
+        original.js("$('progressForm').requestSubmit()")
+        saved1 = original.js("({status:records[1].status,q:records[1].rounds.at(-1)})")
+        assert saved1["status"] == "rrc" and saved1["q"]["completed"] == 2 and saved1["q"]["agreed"] == 3 and saved1["q"]["invited"] == 4, saved1
+
+        # Case 2: RRC (completed=2) -> RRC (completed=3) with <del>2</del> inline-block 3 (+1)
+        elsevier_case(1, """<main>
+          <div>稿件编号：TST-D-26-00001</div>
+          <div>当前进度：所需评审已完成</div>
+          <div>发出评审邀请：4</div>
+          <div>接受评审邀请：3</div>
+          <div>评审完成：<span style="display:inline-block"><del>2</del><span style="display:inline-block">3</span> (+1)</span></div>
+        </main>""")
+        case2 = original.js("({status:$('progressStatus').value,completed:$('progress-completed').value})")
+        assert case2 == {"status": "rrc", "completed": "3"}, case2
+        original.js("$('progressForm').requestSubmit()")
+        assert original.js("records[1].rounds.at(-1).completed===3")
+
+        # Case 3: RRC page without count rows keeps existing counts and reports unchanged cleanly
+        original.js("""(()=>{
+          openEditor();$('title').value='No-count RRC article';$('journal').value='Fixture journal';
+          $('status').value='ur';$('number').value='TST-D-26-00002';$('paperForm').requestSubmit();
+          const r=records[2], q={...r.rounds.at(-1),invited:4,agreed:3,completed:2};
+          writeAll([records[0],records[1],{...r,status:'ur',rounds:[q]}]);
+          page='overview';render();
+        })()""")
+        elsevier_case(2, """<main>
+          <div>稿件编号：TST-D-26-00002</div>
+          <div>当前进度：所需评审已完成</div>
+        </main>""")
+        case3 = original.js("({status:$('progressStatus').value,completed:$('progress-completed').value,invited:$('progress-invited').value,agreed:$('progress-agreed').value})")
+        assert case3 == {"status": "rrc", "completed": "", "invited": "", "agreed": ""}, case3
+        original.js("$('progressForm').requestSubmit()")
+        saved3 = original.js("({status:records[2].status,q:records[2].rounds.at(-1)})")
+        assert saved3["status"] == "rrc" and saved3["q"]["invited"] == 4 and saved3["q"]["agreed"] == 3 and saved3["q"]["completed"] == 2, saved3
+
+        ev_unchanged = elsevier_case(2, """<main>
+          <div>稿件编号：TST-D-26-00002</div>
+          <div>当前进度：所需评审已完成</div>
+        </main>""", expect_button=False)
+        notice_info = ev_unchanged.js("""({
+          text:document.querySelector('#acceptme-notice').textContent,
+          bg:getComputedStyle(document.querySelector('#acceptme-notice')).backgroundColor,
+          hasButton:!!document.querySelector('#acceptme-notice button')
+        })""")
+        assert "No new progress yet" in notice_info["text"] and notice_info["bg"] == "rgb(39, 105, 86)" and not notice_info["hasButton"], notice_info
+        print("Edge: both previews returned to the original tab; UR/RRC count updates verified; no extra Dear Editor tab opened.")
     finally:
         for client in clients:
             client.close()

@@ -29,7 +29,7 @@ function progressResult(r,result){
  if(typeof result.status==='string'&&Object.hasOwn(S,result.status)){
   values.status=result.status==='complete'&&FINAL_DECISIONS.includes(r.status)?r.status:result.status;
  }
- if(result.status==='ur'){
+ if(['ur','rrc'].includes(result.status)){
   for(const k of progressKeys)if(Number.isSafeInteger(result[k])&&result[k]>=0)values[k]=result[k];
  }
  return values;

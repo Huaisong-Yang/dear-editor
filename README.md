@@ -2,7 +2,7 @@
 
 **1.0 · 科研投稿管理工具**
 
-**日常使用（Windows）：[下载 ZIP](https://github.com/Huaisong-Yang/dear-editor/archive/refs/heads/main.zip)，解压后双击 `DearEditor.cmd`。**
+**日常使用（Windows）：[下载 ZIP](https://github.com/Huaisong-Yang/dear-editor/archive/refs/heads/main.zip)，解压后双击 `DearEditor.vbs`（无黑框）或 `DearEditor.cmd`（显示日志窗口）。**
 
 ## 在线体验
 
@@ -22,8 +22,8 @@
 ## Windows 本地使用
 
 1. 安装 Python 3，确保 `py` 或 `python` 命令可用。不需要安装额外的 Python 包。
-2. 下载并解压完整 ZIP，双击 **`DearEditor.cmd`**，不要直接打开 `index.html`。
-3. 在自动打开的 `http://127.0.0.1:8765` 注册或登录。本地版不预置演示账号。关闭最后一个本地版标签页后，启动器通常约 2 秒自动退出；正在写入时会先等保存完成。若浏览器未发出关闭通知，则会在超时后退出。
+2. 下载并解压完整 ZIP，双击 **`DearEditor.vbs`**（无黑框静默启动，推荐日常使用）或 **`DearEditor.cmd`**（保留命令行窗口方便查看启动日志），不要直接打开 `index.html`。
+3. 在自动打开的 `http://127.0.0.1:8765` 注册或登录。本地版不预置演示账号。关闭最后一个本地版标签页后，启动器通常约 6 秒自动退出；正在写入时会先等保存完成。若使用 Edge 的「睡眠标签页」，建议将 `127.0.0.1` 加入排除列表（或使用无超时常驻方式启动）。若浏览器未发出关闭通知，则在 30 分钟租约超时后退出。
 
 每次成功保存都写入 `%LOCALAPPDATA%\DearEditor\workspace.sqlite3`。清除 Cookie 或网站数据后，重新登录原账号即可找回记录，不必每天导出。服务仅在本机监听；数据库中的稿件内容未加密，也不会自动上传。换电脑或防范磁盘故障时，仍建议导出备份。
 
@@ -39,7 +39,7 @@ Windows 本地版登录后默认显示桌面浮窗。在「组件与作息」用
 
 - 未录用稿件可用「更新进展」修改阶段、输入评审总数或开启新一轮。已录用稿件的入口是「更新引用数」。
 - 从稿件详情或「一键查询」打开 Elsevier，保留原来的 Dear Editor 标签页，手动提交并完成人机验证。结果只按稿件号核对，更改标题不影响回传，也不会覆盖本地标题。无变化只提示，不写入；有变化可点「确认并返回」，核对预填差异后再保存。无法核对稿件号或识别结果时可手动更新。
-- 只有 Under Review 会读取页面提供的评审人数。With Editor、Required Reviews Complete 和 Complete 不需要人数即可核对；原有计数不会清空。Complete 表示「已完成，结果待确认」，请以期刊决定信为准。
+- Under Review 和 Required Reviews Complete（RRC）均会读取页面提供的评审人数（包括 `1 → 2` 等更新格式）；若 RRC 页面未展示人数，原有计数不会清空。With Editor 和 Complete 不需要人数即可核对。Complete 表示「已完成，结果待确认」，请以期刊决定信为准。
 
 ### 配置浏览器查询助手
 
@@ -58,7 +58,7 @@ Windows 本地版登录后默认显示桌面浮窗。在「组件与作息」用
 ## 文件
 
 - `app.js` / `app.css` / `progress.js`：应用脚本、样式及进展更新，保留旧数据迁移兼容逻辑。
-- `DearEditor.cmd`、`local_server.py`、`local-mode.js`、`local-memory.js`、`desktop_widget.py`：Windows 启动、本地数据库及可选桌面浮窗。
+- `DearEditor.vbs`、`DearEditor.cmd`、`local_server.py`、`local-mode.js`、`local-memory.js`、`desktop_widget.py`：Windows 启动（无黑框 / 控制台）、本地数据库及可选桌面浮窗。
 - `accounts.js`：本地账号存储隔离。
 - `languages.js`：语言与方言文案。
 - `vendor/`：OpenCC 及其许可证。

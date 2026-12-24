@@ -127,6 +127,26 @@ class BrowserTabLifecycle(unittest.TestCase):
             self.assertFalse(tabs.expired())
         self.assertTrue(tabs.expired())
 
+    def test_snooze_preserves_active_tab_after_sleep(self):
+        now = 0
+        tabs = BrowserTabs(lambda: now)
+        tabs.update(dict(tab="page", sequence=1, active=True))
+        gap = tabs.lease + 600
+        now += gap
+        tabs.snooze(gap)
+        self.assertFalse(tabs.expired())
+        tabs.update(dict(tab="page", sequence=2, active=False))
+        now += tabs.close_grace - 1
+        self.assertFalse(tabs.expired())
+        now += 1
+        self.assertTrue(tabs.expired())
+
+    def test_log_message_safe_without_stderr(self):
+        from local_server import Handler
+        handler = object.__new__(Handler)
+        with patch("sys.stderr", None):
+            handler.log_message("%s", "silent check")
+
 
 class LocalWorkspace(unittest.TestCase):
     def test_persistence_and_account_isolation(self):

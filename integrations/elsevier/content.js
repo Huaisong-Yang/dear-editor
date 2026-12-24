@@ -73,17 +73,38 @@
     agreed: /^(接受评审邀请|接受評審邀請|review invitations accepted|invitations accepted|agreed to review)\s*[:：]?\s*/i,
     invited: /^(发出评审邀请|發出評審邀請|review invitations sent|invitations sent|reviewers invited)\s*\*?\s*[:：]?\s*/i,
   };
-  const ARROW_SEP = '(?:[-‐‑–—−]+>?|=>|[→➔➜➝➞⟶⇒↦>\\uE000-\\uF8FF])';
-  const COUNT_RE = new RegExp('^(?:\\d+\\s*' + ARROW_SEP + '\\s*|\\d+\\s+)?(\\d+)$');
-  const COUNT_PART_RE = new RegExp('^(?:' + ARROW_SEP + '|\\d+|' + ARROW_SEP + '\\s*\\d+|\\d+\\s*' + ARROW_SEP + ')$');
-  function exactCount(text) {
+  const ARROW_SEP = '(?:[-‐‑–—−]+>?|=>|[→➔➜➝➞➡⟶⇒⟹↦▶▸›»>\\uE000-\\uF8FF])';
+  const COUNT_RE = new RegExp('^(?:(\\d+)\\s*' + ARROW_SEP + '\\s*|(\\d+)\\s+)?(\\d+)(?:\\s*(?:\\(\\s*\\+\\d+\\s*\\)|\\+\\d+|新|更新|new|updated))?$', 'i');
+  const COUNT_PART_RE = new RegExp('^(?:' + ARROW_SEP + '|\\d+|' + ARROW_SEP + '\\s*\\d+|\\d+\\s*' + ARROW_SEP + '|\\(\\s*\\+\\d+\\s*\\)|\\+\\d+|新|更新|new|updated)$', 'i');
+  const COUNT_TRAIL_ARROW_RE = new RegExp('^' + ARROW_SEP + '(?:\\s*\\d+)?$');
+  const STATUS_SPLIT_RE = new RegExp('\\s*' + ARROW_SEP + '\\s*');
+  function parseCount(text) {
     const match = COUNT_RE.exec(text);
     if (!match) return undefined;
-    const n = Number(match[1]);
-    return Number.isSafeInteger(n) ? n : undefined;
+    const value = Number(match[3]);
+    if (!Number.isSafeInteger(value)) return undefined;
+    const rawFrom = match[1] ?? match[2];
+    const from = rawFrom !== undefined ? Number(rawFrom) : undefined;
+    return { value, from: Number.isSafeInteger(from) ? from : undefined };
+  }
+  function parseStatus(text) {
+    const direct = STATES.get(text);
+    if (direct !== undefined) return direct;
+    const parts = text.split(STATUS_SPLIT_RE).filter(Boolean);
+    if (parts.length === 2 && STATES.has(parts[0]) && STATES.has(parts[1])) {
+      return STATES.get(parts[1]);
+    }
+    return undefined;
   }
   function isVisible(el) {
     return Boolean(el?.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+  }
+  function isArrowIcon(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node.matches('svg,img')) return true;
+    if (node.tagName === 'I') return true;
+    const before = getComputedStyle(node, '::before').content;
+    return Boolean(!node.textContent.trim() && before && before !== 'none' && before !== 'normal');
   }
   function readText(el) {
     const parts = [];
@@ -103,66 +124,125 @@
       const after = getComputedStyle(node, '::after').content;
       const hasBefore = before && before !== 'none' && before !== 'normal';
       const hasAfter = after && after !== 'none' && after !== 'normal';
-      const isBlock = /^(block|flex|inline-flex|grid|inline-grid|table|table-row|table-cell|list-item|flow-root)$/.test(style.display);
+      const isBlock = /^(block|inline-block|flex|inline-flex|grid|inline-grid|table|table-row|table-cell|list-item|flow-root)$/.test(style.display);
+      const isMarked = node.matches('del,s,ins,mark') || style.textDecorationLine.includes('line-through');
       const isIcon = node.tagName === 'I';
       const emptyEl = !node.textContent.trim();
-      if (hasBefore || isBlock || isIcon || emptyEl) parts.push(' ');
+      if (hasBefore || isBlock || isMarked || isIcon || emptyEl) parts.push(' ');
       if (!emptyEl) {
         for (const child of node.childNodes) collect(child);
       }
-      if (hasAfter || isBlock || isIcon || emptyEl) parts.push(' ');
+      if (hasAfter || isBlock || isMarked || isIcon || emptyEl) parts.push(' ');
     }
     collect(el);
     return norm(parts.join(''));
   }
-  function readSiblingValue(el, isCount) {
+  function nextSiblingHasArrow(node) {
+    for (let next = node.nextSibling; next; next = next.nextSibling) {
+      if (next.nodeType === Node.ELEMENT_NODE) {
+        if (next.matches('#acceptme-notice,[hidden]') || !isVisible(next)) continue;
+        if (next.matches('br,hr,dt,th,tr,li,h1,h2,h3,h4,h5,h6,[role="heading"]')) return false;
+        if (isArrowIcon(next)) return true;
+        const text = readText(next);
+        if (!text) continue;
+        return COUNT_TRAIL_ARROW_RE.test(text);
+      }
+      if (next.nodeType === Node.TEXT_NODE) {
+        const text = norm(next.textContent);
+        if (!text) continue;
+        return COUNT_TRAIL_ARROW_RE.test(text);
+      }
+    }
+    return false;
+  }
+  function readSiblingValue(el, isCount, initialValue = '') {
     if (!isCount) {
       const sibling = el.nextElementSibling;
       if (isVisible(sibling)) return readText(sibling);
       if (el.nextSibling?.nodeType === Node.TEXT_NODE) return norm(el.nextSibling.textContent);
       return '';
     }
-    const parts = [];
-    let numbers = 0;
+    const parts = initialValue ? [initialValue] : [];
+    let numbers = initialValue ? 1 : 0;
+    let sawArrow = false;
     for (let sib = el.nextSibling; sib; sib = sib.nextSibling) {
       if (sib.nodeType === Node.ELEMENT_NODE) {
         if (sib.matches('#acceptme-notice,[hidden]') || !isVisible(sib)) continue;
         if (sib.matches('br,hr,dt,th,tr,li,h1,h2,h3,h4,h5,h6,[role="heading"]')) break;
-        if (sib.getAttribute('aria-hidden') === 'true' || sib.matches('svg,img')) continue;
+        if (sib.getAttribute('aria-hidden') === 'true' || sib.matches('svg,img')) {
+          sawArrow = true;
+          continue;
+        }
+        if (isArrowIcon(sib)) {
+          sawArrow = true;
+          const iconText = readText(sib);
+          if (!iconText) continue;
+        }
       } else if (sib.nodeType !== Node.TEXT_NODE) {
         continue;
       }
       const text = sib.nodeType === Node.TEXT_NODE ? norm(sib.textContent) : readText(sib);
       if (!text) continue;
       if (Object.values(labels).some(re => re.test(text))) break;
-      if (parts.length && !COUNT_PART_RE.test(text)) break;
+      if (initialValue && !sawArrow) {
+        if (!COUNT_TRAIL_ARROW_RE.test(text)) break;
+        sawArrow = true;
+      } else if (parts.length && !COUNT_PART_RE.test(text)) {
+        break;
+      } else if (COUNT_TRAIL_ARROW_RE.test(text)) {
+        sawArrow = true;
+      }
       parts.push(text);
       numbers += (text.match(/\d+/g) || []).length;
-      if (numbers >= 2 || el.matches('dt,th,td')) break;
+      if (numbers >= 2) break;
+      if (el.matches('dt,th,td') && !sawArrow && !nextSiblingHasArrow(sib)) break;
     }
+    if (initialValue) return sawArrow && numbers >= 2 ? norm(parts.join(' ')) : '';
     return norm(parts.join(' '));
+  }
+  function hasVisibleLabel(pattern) {
+    if (!document.body) return false;
+    const nodes = document.body.querySelectorAll('main,section,article,dl,dt,dd,li,div,span,p,label,b,strong,td,th,h1,h2,h3,h4,h5,h6,[role="heading"]');
+    for (const el of nodes) {
+      if (el.closest('#acceptme-notice,[hidden],[aria-hidden="true"]') || !isVisible(el)) continue;
+      const rawText = norm(el.innerText ?? el.textContent);
+      if (rawText.length > 120 || !pattern.test(rawText)) continue;
+      const text = readText(el);
+      if (text.length <= 120 && pattern.test(text)) return true;
+    }
+    return false;
   }
   function readResult(p) {
     const headingSelector = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
     const nodes = [...document.body.querySelectorAll('main,section,article,dl,dt,dd,li,div,span,p,label,b,strong,td,th,'+headingSelector)].filter(el =>
       !el.closest('#acceptme-notice,[hidden],[aria-hidden="true"]') && isVisible(el));
     function labelled(pattern, parse) {
-      const values = new Set();
-      const isCount = parse === exactCount;
+      const isCount = parse === parseCount;
+      const matches = [];
       for (const el of nodes) {
         const rawText = norm(el.innerText ?? el.textContent);
         if (rawText.length > 120 || !pattern.test(rawText)) continue;
         const text = readText(el);
         if (text.length > 120 || !pattern.test(text)) continue;
         const tail = text.replace(pattern, '');
-        const value = tail || readSiblingValue(el, isCount);
+        let value = tail || readSiblingValue(el, isCount);
+        if (isCount && /^\d+$/.test(tail)) {
+          value = readSiblingValue(el, true, tail) || tail;
+        }
         const parsed = parse(value);
-        if (parsed !== undefined) values.add(parsed);
+        if (parsed !== undefined) {
+          matches.push(isCount ? { el, ...parsed } : { el, value: parsed });
+        }
       }
+      const filtered = isCount
+        ? matches.filter(m => !(m.from === undefined && matches.some(parent =>
+            parent.el !== m.el && parent.el.contains(m.el) && parent.from === m.value)))
+        : matches;
+      const values = new Set(filtered.map(m => m.value));
       return values.size === 1 ? values.values().next().value : undefined;
     }
     const number = labelled(labels.number, value => /^[a-z0-9][a-z0-9-]{2,99}$/.test(value) ? value : undefined);
-    let status = labelled(labels.status, value => STATES.get(value));
+    let status = labelled(labels.status, parseStatus);
     if (number && status === undefined) {
       const headings = new Set(nodes.filter(el => el.matches(headingSelector)).map(el => STATES.get(norm(el.innerText ?? el.textContent)))
         .filter(s => ['we','rrc','complete'].includes(s)));
@@ -172,7 +252,7 @@
     const expected = edition(p.number), actual = edition(number);
     if (manuscript(number) !== manuscript(p.number) || expected && actual && expected !== actual) return { error:'identity' };
     if (status === undefined) return { error:'read' };
-    const fields = status === 'ur' ? Object.fromEntries(['completed','agreed','invited'].map(k => [k,labelled(labels[k],exactCount)])) : {};
+    const fields = ['ur', 'rrc'].includes(status) ? Object.fromEntries(['completed','agreed','invited'].map(k => [k,labelled(labels[k],parseCount)])) : {};
     return { number, status, ...fields };
   }
   function returnAddress(p) {
@@ -212,10 +292,14 @@
             '原稿番号を確認できません。結果は送信されません。') : cannotRead, false);
         return;
       }
-      const keys = result.status === 'ur' ? ['status','invited','agreed','completed'] : ['status'];
+      const keys = ['ur', 'rrc'].includes(result.status) ? ['status','invited','agreed','completed'] : ['status'];
       const alreadyDecided = result.status === 'complete' && ['accept','reject','withdraw'].includes(p.baseline.status);
       if (alreadyDecided || !keys.some(k => result[k] !== undefined && p.baseline[k] !== result[k])) {
-        const complete = keys.every(k => result[k] !== undefined);
+        const complete = result.status === 'ur'
+          ? keys.every(k => result[k] !== undefined)
+          : result.status === 'rrc'
+            ? ['completed','agreed','invited'].every(k => result[k] !== undefined || !hasVisibleLabel(labels[k]))
+            : keys.every(k => result[k] !== undefined);
         const unchanged = result.status === 'complete'
           ? words('查询页仍显示「已完成」，未提供具体决定。请以期刊决定信为准。',
             'The tracker shows Complete without a specific outcome. Check the journal’s decision letter.',

@@ -16,6 +16,7 @@ setInterval(()=>{if(diskTabActive)diskTabSignal(true)},15000);
 window.addEventListener('pagehide',()=>{diskTabActive=false;diskTabSignal(false);diskWidgetStopEvents()});
 window.addEventListener('pageshow',e=>{diskTabActive=true;diskTabSignal(true);if(e.persisted)diskWidgetListen()});
 document.addEventListener('visibilitychange',()=>{if(diskTabActive)diskTabSignal(true)});
+window.addEventListener('resume',()=>{if(diskTabActive)diskTabSignal(true)});
 let diskSession=null,diskDesktopAvailable=false,diskDesktopEnabled=false,diskWidgetEvents=null;
 const diskKeys=[KEY,AUTHORS_KEY,PROFILE_KEY,SETTINGS_KEY];
 function diskRequest(action,body){

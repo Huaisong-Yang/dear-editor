@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager, nullcontext
 import hashlib
 import hmac
+import http.client
 import json
 import mimetypes
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -121,8 +123,8 @@ class LocalServer(ThreadingHTTPServer):
 
 class BrowserTabs:
     startup_grace = 90
-    lease = 180
-    close_grace = 2
+    lease = 1800
+    close_grace = 6
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -163,6 +165,13 @@ class BrowserTabs:
     def prune(self, now):
         self.tabs = {key: value for key, value in self.tabs.items() if value[1] > now}
 
+    def snooze(self, gap):
+        if gap <= 0:
+            return
+        with self.lock:
+            self.deadline += gap
+            self.tabs = {key: (seq, exp + gap, active) for key, (seq, exp, active) in self.tabs.items()}
+
     def expired(self):
         with self.lock:
             now = self.clock()
@@ -194,6 +203,11 @@ class WidgetEvents:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        if sys.stderr is None:
+            return
+        super().log_message(format, *args)
+
     def log_request(self, code="-", size="-"):
         if self.path not in ("/api/tab", "/api/tab-close", "/api/desktop-events"):
             super().log_request(code, size)
@@ -466,20 +480,64 @@ def main():
     parser.add_argument("--auto-exit", action="store_true", help="stop after all Dear Editor browser tabs close")
     args = parser.parse_args()
     args.db.parent.mkdir(parents=True, exist_ok=True)
-    with LocalServer(args.port, args.db.resolve()) as server:
-        print(f"Dear Editor: {server.origin}\nDatabase: {args.db.resolve()}\nCtrl+C to stop.", flush=True)
-        if not args.no_browser:
-            webbrowser.open(server.origin)
+    log_handle = None
+    if sys.stdout is None or sys.stderr is None:
         try:
-            if args.auto_exit:
-                server.timeout = 0.25
-                while not server.tabs.expired():
-                    server.handle_request()
-                print("Dear Editor: no active browser tabs. Closing.", flush=True)
-            else:
-                server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            log_handle = open(args.db.parent / "server.log", "a", encoding="utf-8", buffering=1)
+        except OSError:
+            log_handle = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = log_handle
+        if sys.stderr is None:
+            sys.stderr = log_handle
+    try:
+        try:
+            server = LocalServer(args.port, args.db.resolve())
+        except OSError:
+            existing = False
+            conn = None
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=1.5)
+                conn.request("GET", "/project-feedback.js", headers={"Host": f"127.0.0.1:{args.port}"})
+                existing = conn.getresponse().status == 200
+            except OSError:
+                existing = False
+            finally:
+                if conn is not None:
+                    conn.close()
+            if existing:
+                if not args.no_browser:
+                    webbrowser.open(f"http://127.0.0.1:{args.port}")
+                return
+            raise
+        with server:
+            print(f"Dear Editor: {server.origin}\nDatabase: {args.db.resolve()}\nCtrl+C to stop.", flush=True)
+            if not args.no_browser:
+                webbrowser.open(server.origin)
+            try:
+                if args.auto_exit:
+                    server.timeout = 0.25
+                    last_tick = time.monotonic()
+                    while True:
+                        now = time.monotonic()
+                        if now - last_tick > 15:
+                            server.tabs.snooze(now - last_tick)
+                        last_tick = now
+                        if server.tabs.expired():
+                            break
+                        server.handle_request()
+                    print("Dear Editor: no active browser tabs. Closing.", flush=True)
+                else:
+                    server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+    finally:
+        if log_handle is not None:
+            if sys.stdout is log_handle:
+                sys.stdout = None
+            if sys.stderr is log_handle:
+                sys.stderr = None
+            log_handle.close()
 
 
 if __name__ == "__main__":
