@@ -73,27 +73,89 @@
     agreed: /^(接受评审邀请|接受評審邀請|review invitations accepted|invitations accepted|agreed to review)\s*[:：]?\s*/i,
     invited: /^(发出评审邀请|發出評審邀請|review invitations sent|invitations sent|reviewers invited)\s*\*?\s*[:：]?\s*/i,
   };
+  const ARROW_SEP = '(?:[-‐‑–—−]+>?|=>|[→➔➜➝➞⟶⇒↦>\\uE000-\\uF8FF])';
+  const COUNT_RE = new RegExp('^(?:\\d+\\s*' + ARROW_SEP + '\\s*|\\d+\\s+)?(\\d+)$');
+  const COUNT_PART_RE = new RegExp('^(?:' + ARROW_SEP + '|\\d+|' + ARROW_SEP + '\\s*\\d+|\\d+\\s*' + ARROW_SEP + ')$');
   function exactCount(text) {
-    if (!/^\d+$/.test(text)) return undefined;
-    const n = Number(text);
+    const match = COUNT_RE.exec(text);
+    if (!match) return undefined;
+    const n = Number(match[1]);
     return Number.isSafeInteger(n) ? n : undefined;
+  }
+  function isVisible(el) {
+    return Boolean(el?.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+  }
+  function readText(el) {
+    const parts = [];
+    function collect(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        parts.push(node.textContent);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.matches('#acceptme-notice,[hidden]') || !isVisible(node)) return;
+      if (node !== el && (node.getAttribute('aria-hidden') === 'true' || node.matches('br,hr,svg,img'))) {
+        parts.push(' ');
+        return;
+      }
+      const style = getComputedStyle(node);
+      const before = getComputedStyle(node, '::before').content;
+      const after = getComputedStyle(node, '::after').content;
+      const hasBefore = before && before !== 'none' && before !== 'normal';
+      const hasAfter = after && after !== 'none' && after !== 'normal';
+      const isBlock = /^(block|flex|inline-flex|grid|inline-grid|table|table-row|table-cell|list-item|flow-root)$/.test(style.display);
+      const isIcon = node.tagName === 'I';
+      const emptyEl = !node.textContent.trim();
+      if (hasBefore || isBlock || isIcon || emptyEl) parts.push(' ');
+      if (!emptyEl) {
+        for (const child of node.childNodes) collect(child);
+      }
+      if (hasAfter || isBlock || isIcon || emptyEl) parts.push(' ');
+    }
+    collect(el);
+    return norm(parts.join(''));
+  }
+  function readSiblingValue(el, isCount) {
+    if (!isCount) {
+      const sibling = el.nextElementSibling;
+      if (isVisible(sibling)) return readText(sibling);
+      if (el.nextSibling?.nodeType === Node.TEXT_NODE) return norm(el.nextSibling.textContent);
+      return '';
+    }
+    const parts = [];
+    let numbers = 0;
+    for (let sib = el.nextSibling; sib; sib = sib.nextSibling) {
+      if (sib.nodeType === Node.ELEMENT_NODE) {
+        if (sib.matches('#acceptme-notice,[hidden]') || !isVisible(sib)) continue;
+        if (sib.matches('br,hr,dt,th,tr,li,h1,h2,h3,h4,h5,h6,[role="heading"]')) break;
+        if (sib.getAttribute('aria-hidden') === 'true' || sib.matches('svg,img')) continue;
+      } else if (sib.nodeType !== Node.TEXT_NODE) {
+        continue;
+      }
+      const text = sib.nodeType === Node.TEXT_NODE ? norm(sib.textContent) : readText(sib);
+      if (!text) continue;
+      if (Object.values(labels).some(re => re.test(text))) break;
+      if (parts.length && !COUNT_PART_RE.test(text)) break;
+      parts.push(text);
+      numbers += (text.match(/\d+/g) || []).length;
+      if (numbers >= 2 || el.matches('dt,th,td')) break;
+    }
+    return norm(parts.join(' '));
   }
   function readResult(p) {
     const headingSelector = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
     const nodes = [...document.body.querySelectorAll('main,section,article,dl,dt,dd,li,div,span,p,label,b,strong,td,th,'+headingSelector)].filter(el =>
-      !el.closest('#acceptme-notice,[hidden],[aria-hidden="true"]') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+      !el.closest('#acceptme-notice,[hidden],[aria-hidden="true"]') && isVisible(el));
     function labelled(pattern, parse) {
       const values = new Set();
+      const isCount = parse === exactCount;
       for (const el of nodes) {
-        const text = norm(el.innerText ?? el.textContent);
+        const rawText = norm(el.innerText ?? el.textContent);
+        if (rawText.length > 120 || !pattern.test(rawText)) continue;
+        const text = readText(el);
         if (text.length > 120 || !pattern.test(text)) continue;
         const tail = text.replace(pattern, '');
-        let value = tail;
-        if (!value) {
-          const sibling = el.nextElementSibling;
-          if (sibling?.getClientRects().length && getComputedStyle(sibling).visibility === 'visible') value = norm(sibling.innerText ?? sibling.textContent);
-          else if (el.nextSibling?.nodeType === Node.TEXT_NODE) value = norm(el.nextSibling.textContent);
-        }
+        const value = tail || readSiblingValue(el, isCount);
         const parsed = parse(value);
         if (parsed !== undefined) values.add(parsed);
       }
