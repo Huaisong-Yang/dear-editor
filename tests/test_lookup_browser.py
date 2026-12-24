@@ -34,10 +34,9 @@ class DevTools:
         while self.reader.readline() not in (b"", b"\r\n"):
             pass
 
-    def js(self, expression):
+    def send(self, method, **params):
         self.sequence += 1
-        message = json.dumps(dict(id=self.sequence, method="Runtime.evaluate",
-                                  params=dict(expression=expression, returnByValue=True, awaitPromise=True))).encode()
+        message = json.dumps(dict(id=self.sequence, method=method, params=params)).encode()
         length, mask = len(message), os.urandom(4)
         if length < 126:
             header = bytes((129, 128+length))
@@ -46,6 +45,8 @@ class DevTools:
         else:
             header = b"\x81\xff" + struct.pack("!Q", length)
         self.socket.sendall(header+mask+bytes(b ^ mask[i % 4] for i, b in enumerate(message)))
+
+    def receive(self, key, value):
         while True:
             frame = self.reader.read(2)
             assert frame, "DevTools connection closed"
@@ -57,12 +58,29 @@ class DevTools:
             if frame[0] & 15 != 1:
                 continue
             response = json.loads(payload)
-            if response.get("id") != self.sequence:
+            if response.get(key) != value:
                 continue
             assert "error" not in response, response
-            data = response["result"]
-            assert "exceptionDetails" not in data, data
-            return data["result"].get("value")
+            return response
+
+    def command(self, method, **params):
+        self.send(method, **params)
+        return self.receive("id", self.sequence)["result"]
+
+    def js(self, expression):
+        data = self.command("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        assert "exceptionDetails" not in data, data
+        return data["result"].get("value")
+
+    def fixture_page(self, url, html):
+        # Keep the real extension URL match and messaging, but serve the page entirely offline.
+        self.command("Fetch.enable", patterns=[{"urlPattern": "*"}])
+        self.send("Page.navigate", url=url)
+        paused = self.receive("method", "Fetch.requestPaused")["params"]
+        assert paused["request"]["url"] == urllib.parse.urldefrag(url).url
+        self.command("Fetch.fulfillRequest", requestId=paused["requestId"], responseCode=200,
+                     responseHeaders=[{"name": "Content-Type", "value": "text/html; charset=utf-8"}],
+                     body=base64.b64encode(html.encode()).decode())
 
     def close(self):
         self.reader.close()
@@ -80,6 +98,34 @@ def eventually(read):
             last_error = error
         time.sleep(.1)
     raise AssertionError("Timed out waiting for Edge") from last_error
+
+
+SCOPUS_PAGE = """<!doctype html><link rel="icon" href="data:,">
+<div class="container-fluid" aria-hidden="true">
+  <div id="author-profile-page-control__general-information-content">
+    <h1 data-testid="author-profile-name">Fixture Author</h1>
+    <span data-testid="authorId">Scopus ID: 99999</span><a>0000-0000-0000-0000</a>
+    <div data-testid="metrics-section-citations-count"><span data-testid="unclickable-count">10</span>
+      <p>Citations by 8 documents</p></div>
+    <div data-testid="metrics-section-document-count">3 文献</div>
+    <div data-testid="metrics-section-h-index">2 h-索引</div>
+  </div>
+  <div id="documents-panel" style="padding-top:150vh">
+    <select data-testid="document-sorting"><option>Date</option></select>
+    <ul></ul>
+  </div>
+</div>
+<script>
+  // On narrow screens Scopus waits for the list to enter the viewport.
+  new IntersectionObserver(([entry],observer)=>{
+    if(!entry.isIntersecting)return;
+    observer.disconnect();
+    document.querySelector('ul').innerHTML=`<li data-testid="results-list-item">
+      <a href="/pages/publications/12345">Fixture article</a><a href="#">Fixture journal</a>
+      <div data-testid="count-label-and-value"><a data-testid="clickable-count">7</a> 引文</div>
+    </li>`;
+  }).observe(document.querySelector('select'));
+</script>"""
 
 
 def browser_fixture(app, request):
@@ -114,7 +160,7 @@ def browser_fixture(app, request):
           const paper=records[0];writeAll([{...paper,citations:2,citationSource:'Scopus',citationDate:today()},records[1]]);
           page='profile';render();
           const payload=(url,prefix)=>JSON.parse(decodeURIComponent(new URL(url).hash.slice(prefix.length)));
-          const citation=payload(citationLaunch(),'#de-citation=');
+          const citation=citationLaunch();
           const progress=payload(progressQueryUrl(records[1],{manuscriptNumber:records[1].number,firstName:'Test',lastName:'Author',lang:'en'}),'#gaoji=').progress;
           const dimensions=[...document.querySelectorAll('#languageControl .language-globe,#themeControl .theme-globe')].map(e=>[e.offsetWidth,e.offsetHeight]);
           return {citation,progress,dimensions};
@@ -145,13 +191,24 @@ def browser_fixture(app, request):
             message = {"action": "deliver", "kind": kind, "base": app, "token": token, "result": result}
             return worker.js(f"processMessage({json.dumps(message)},{json.dumps(sender)})")
 
-        data = {"authorId": "55555", "metrics": {"publications": 3, "citations": 10, "hIndex": 2},
-                "documents": [{"title": "Fixture article", "journal": "Fixture journal", "count": 7}]}
         assert count_tabs() == 2
-        assert not deliver("citation", "wrong-token", data)["ok"]
-        eventually(activate_other)
-        citation = deliver("citation", launch["citation"]["token"], data)
-        assert citation["ok"] and original_active(), citation
+        assert not deliver("citation", "wrong-token", {"authorId": "55555"})["ok"]
+        scopus = connect(request("/json/new?about:blank", "PUT"))
+        scopus.fixture_page(launch["citation"], SCOPUS_PAGE)
+        eventually(lambda: scopus.js("!!document.querySelector('#dear-editor-citation-box button')"))
+        scopus.js("""const read=document.querySelector('#dear-editor-citation-box button'),
+                    idField=document.querySelector('[data-testid="authorId"]');
+                    read.click()""")
+        assert scopus.js("!read.disabled && !!read.nextElementSibling.textContent"), "Wrong author accepted"
+        scopus.js("idField.textContent='Scopus ID: 55555';idField.hidden=true;read.click()")
+        assert scopus.js("!read.disabled") and not original.js("$('citationReview').open"), "Hidden ID accepted"
+        # The page can change author while the list is loading.
+        scopus.js("idField.hidden=false;read.click();idField.textContent='Scopus ID: 99999'")
+        eventually(lambda: scopus.js("!read.disabled && !!document.querySelector('ul li')"))
+        assert not original.js("$('citationReview').open"), "Author changed during lookup"
+        # The profile may render the same label without a dedicated test ID.
+        scopus.js("idField.removeAttribute('data-testid');idField.textContent='Scopus ID：55555';read.click()")
+        eventually(lambda: original.js("$('citationReview').open") and original_active())
         assert count_tabs() == 2 and not other.js("$('citationReview').open"), "Wrong citation tab"
         preview = original.js("""({
           open:$('citationReview').open,count:records[0].citations,
